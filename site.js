@@ -117,9 +117,12 @@ $$('form[data-send]').forEach(f=>f.addEventListener('submit',async e=>{
   const body=$('#stepBody'),err=$('#stepErr'),next=$('#stepNext'),back=$('#stepBack'),bar=$('.progress');
   const dayName=d=>d.toLocaleDateString('en-US',{weekday:'short'}), dayNum=d=>d.toLocaleDateString('en-US',{month:'short',day:'numeric'});
   const hr=h=>(h%12||12)+' '+(h<12?'AM':'PM');
-  const opt=(k,v,html,cls)=>'<button type="button" class="opt '+(cls||'')+'" data-k="'+k+'" data-v="'+esc(v)+'" aria-pressed="'+(a[k]===v)+'">'+html+'</button>';
+  const issues=()=>a.issue||[];   // a repair can have several problems
+  const opt=(k,v,html,cls)=>'<button type="button" class="opt '+(cls||'')+'" data-k="'+k+'" data-v="'+esc(v)+'" aria-pressed="'+(k==='issue'?issues().includes(v):a[k]===v)+'">'+html+'</button>';
   function price(){
-    const r=PRICES.find(p=>p.model===a.model&&a.issue&&p.repair===a.issue); return r?r.price:'';
+    // Only show prices when every picked problem has one.
+    const r=issues().map(x=>PRICES.find(p=>p.model===a.model&&p.repair===x));
+    return r.length&&r.every(Boolean)?r.map(p=>(r.length>1?p.repair+' ':'')+'$'+p.price).join(', '):'';
   }
   function days(){
     const out=[]; const d=new Date(now.getFullYear(),now.getMonth(),now.getDate());
@@ -136,7 +139,7 @@ $$('form[data-send]').forEach(f=>f.addEventListener('submit',async e=>{
         :'<input id="s-model" value="'+esc(a.model||'')+'" placeholder="'+(a.device==='other'?'What is it?':'Brand and model')+'">')+'</div>';
       return h;
     },
-    issue(){return '<h2>What\'s wrong with it?</h2><p>Pick the closest match. We\'ll check it before any work starts.</p><div class="opts two">'+DEV[a.device].issues.map(x=>opt('issue',x,esc(x))).join('')+'</div><div class="field" style="margin-top:22px"><label for="s-notes">Anything else we should know? (optional)</label><textarea id="s-notes">'+esc(a.notes||'')+'</textarea></div>'},
+    issue(){return '<h2>What\'s wrong with it?</h2><p>Pick everything that applies. We\'ll check it before any work starts.</p><div class="opts two">'+DEV[a.device].issues.map(x=>opt('issue',x,esc(x))).join('')+'</div><div class="field" style="margin-top:22px"><label for="s-notes">Anything else we should know? (optional)</label><textarea id="s-notes">'+esc(a.notes||'')+'</textarea></div>'},
     how(){return '<h2>How should we get your device?</h2><p>All three have the same 60-day warranty.</p><div class="opts one">'+Object.entries(HOW).map(([k,v])=>opt('how',k,icon(v[0])+'<span>'+v[1]+'<small>'+v[2]+'</small></span>')).join('')+'</div>'+
       (a.how==='mobile'?'<div class="field" style="margin-top:22px"><label for="s-address">Address for the visit</label><input id="s-address" autocomplete="street-address" value="'+esc(a.address||'')+'"></div>':'')},
     when(){
@@ -162,7 +165,7 @@ $$('form[data-send]').forEach(f=>f.addEventListener('submit',async e=>{
     if(s==='device'&&!a.device)return 'Pick a device to continue.';
     if(s==='details'&&DEV[a.device].brands.length&&!a.brand)return 'Pick a brand to continue.';
     if(s==='details'&&a.device==='other'&&!a.model)return 'Tell us what the device is.';
-    if(s==='issue'&&!a.issue)return 'Pick the closest problem to continue.';
+    if(s==='issue'&&!issues().length)return 'Pick at least one problem to continue.';
     if(s==='how'&&!a.how)return 'Pick how you\'d like to get it to us.';
     if(s==='how'&&a.how==='mobile'&&!a.address)return 'Enter the address for the visit.';
     if(s==='when'&&a.how!=='dropbox'&&!a.time)return 'Pick a time to continue.';
@@ -177,14 +180,14 @@ $$('form[data-send]').forEach(f=>f.addEventListener('submit',async e=>{
   function rows(){
     const d=a.device&&DEV[a.device],r=[];
     if(d)r.push(['Device',[a.brand&&a.brand!=='Other'&&!(a.model||'').startsWith(a.brand)?a.brand:'',a.model].filter(Boolean).join(' ')||(a.brand==='Other'?d.name:a.brand)||d.name]);
-    if(a.issue)r.push(['Problem',a.issue]);
+    if(issues().length)r.push([issues().length>1?'Problems':'Problem',issues().join(', ')]);
     if(a.how)r.push(['How',HOW[a.how][1]]);
     if(a.day&&i>=4)r.push(['When',dayName(new Date(a.day))+', '+dayNum(new Date(a.day))+(a.time&&a.how!=='dropbox'?' at '+a.time:'')]);
     return r;
   }
   function side(){
     const r=rows(),p=price();
-    $('#sumList').innerHTML=(r.length?r:[['Device','Not picked yet']]).concat(a.issue?[['Price',p?'$'+p:'Free quote before any work starts']]:[]).map(x=>'<div><dt>'+x[0]+'</dt><dd>'+esc(x[1])+'</dd></div>').join('');
+    $('#sumList').innerHTML=(r.length?r:[['Device','Not picked yet']]).concat(issues().length?[['Price',p?p:'Free quote before any work starts']]:[]).map(x=>'<div><dt>'+x[0]+'</dt><dd>'+esc(x[1])+'</dd></div>').join('');
   }
   function draw(focus){
     body.innerHTML=VIEW[STEPS[i]]();err.textContent='';back.hidden=i===0;next.textContent=i===STEPS.length-1?'Request this appointment':'Continue';
@@ -198,17 +201,18 @@ $$('form[data-send]').forEach(f=>f.addEventListener('submit',async e=>{
     if(k==='device'&&a.device!==v){a.brand=a.model=a.issue=undefined}
     if(k==='brand'&&a.brand!==v)a.model=undefined;
     if(k==='day'&&a.day!==v)a.time=undefined;
-    a[k]=v;
-    if(k==='device'){i++;if(a.wantIssue&&DEV[v].issues.includes(a.wantIssue))a.issue=a.wantIssue;draw(true)}
+    if(k==='issue')a.issue=issues().includes(v)?issues().filter(x=>x!==v):[...issues(),v];
+    else a[k]=v;
+    if(k==='device'){i++;if(a.wantIssue&&DEV[v].issues.includes(a.wantIssue))a.issue=[a.wantIssue];draw(true)}
     else{draw();const again=$$('.opt',body).find(o=>o.dataset.k===k&&o.dataset.v===v);if(again)again.focus({preventScroll:true})}
   });
   body.addEventListener('change',()=>{grab();side()});
   back.addEventListener('click',()=>{grab();i--;draw(true)});
   $('#schedForm').addEventListener('submit',async e=>{
     e.preventDefault();grab();const m=check();if(m){err.textContent=m;return}
-    if(i<STEPS.length-1){i++;if(STEPS[i]==='issue'&&a.wantIssue&&DEV[a.device].issues.includes(a.wantIssue)&&!a.issue)a.issue=a.wantIssue;draw(true);return}
+    if(i<STEPS.length-1){i++;if(STEPS[i]==='issue'&&a.wantIssue&&DEV[a.device].issues.includes(a.wantIssue)&&!a.issue)a.issue=[a.wantIssue];draw(true);return}
     next.disabled=true;
-    const r=Object.fromEntries(rows().map(([k,v])=>[k.toLowerCase(),v]));
+    const r=Object.fromEntries(rows().map(([k,v])=>[k==='Problems'?'problem':k.toLowerCase(),v]));
     try{
       const res=await send('schedule',{...r,address:a.how==='mobile'?a.address:'',notes:a.notes||'',name:a.name,phone:a.phone,email:a.email||'',code:a.code||'',contact_by:a.pref,'bot-field':$('#s-bot').value});
       root.innerHTML='<div class="done" tabindex="-1"><h2>'+(res==='preview'?'This is what customers will see':'We got your request')+'</h2><p>Thanks, '+esc(a.name)+'. We\'ll '+({Text:'text',Call:'call',Email:'email'}[a.pref])+' you to confirm.</p><dl style="display:grid;gap:10px;margin:22px 0">'+rows().map(x=>'<div><dt style="color:var(--ink-2);font-size:.88rem">'+x[0]+'</dt><dd style="font-weight:700">'+esc(x[1])+'</dd></div>').join('')+'</dl><p>Need to change something? Call or text <a href="tel:+19099267271" style="font-weight:700;color:var(--red)">(909) 926-7271</a>.</p>'+(res==='preview'?'<p class="sample-note">'+NOTSENT+'</p>':'')+'</div>';
@@ -227,7 +231,7 @@ $$('form[data-send]').forEach(f=>f.addEventListener('submit',async e=>{
   const disc=P.map((p,k)=>{const L=wrap(p.label);return '<path d="M100 100 L'+pt(k*seg,96)+' A96 96 0 0 1 '+pt((k+1)*seg,96)+' Z" fill="'+cols[k%3]+'"/><g transform="rotate('+((k+.5)*seg)+' 100 100)"><text x="100" y="'+(34-(L.length-1)*4)+'" text-anchor="middle" font-size="10" font-weight="800" fill="'+txt[k%3]+'">'+L.map((l,j)=>'<tspan x="100" dy="'+(j?11:0)+'">'+esc(l)+'</tspan>').join('')+'</text></g>'}).join('');
   const tab=document.createElement('button');tab.type='button';tab.className='spin-tab';tab.innerHTML='Spin <br>&amp; save';document.body.append(tab);
   const dlg=document.createElement('dialog');dlg.className='spin';dlg.setAttribute('aria-labelledby','spinT');
-  dlg.innerHTML='<button class="spin-x" type="button" aria-label="Close">&times;</button><div class="spin-in"><div class="wheel"><div class="pin"></div><svg viewBox="0 0 200 200" role="img" aria-label="Prize wheel"><circle cx="100" cy="100" r="99" fill="#15171c"/><g class="disc">'+disc+'</g><circle cx="100" cy="100" r="14" fill="#fff" stroke="#15171c" stroke-width="4"/></svg></div><div id="spinSide"><h2 id="spinT">Spin for a discount</h2><p style="margin-top:8px;color:var(--ink-2)">Every spin wins something off your next visit.</p><form novalidate><div class="field"><label for="spinEmail">Email</label><input id="spinEmail" type="email" autocomplete="email" required></div><button class="btn btn-red" type="submit">Spin the wheel</button><p class="err" style="margin:0" role="alert"></p><p class="fine">By spinning, you agree to get emails from Fix Hub. Unsubscribe any time. One spin per person.</p>'+(PREVIEW?'<p class="sample-note" style="margin:0">Preview: sample prizes. Emails aren\'t saved.</p>':'')+'</form></div></div>';
+  dlg.innerHTML='<button class="spin-x" type="button" aria-label="Close">&times;</button><div class="spin-in"><div class="wheel"><div class="pin"></div><svg viewBox="0 0 200 200" role="img" aria-label="Prize wheel"><circle cx="100" cy="100" r="99" fill="#15171c"/><g class="disc">'+disc+'</g><circle cx="100" cy="100" r="14" fill="#fff" stroke="#15171c" stroke-width="4"/></svg></div><div id="spinSide"><h2 id="spinT">Spin for a discount</h2><p style="margin-top:8px;color:var(--ink-2)">Enter your email, then spin. Every spin wins.</p><form novalidate><div class="field"><label for="spinEmail">Email</label><input id="spinEmail" type="email" autocomplete="email" required></div><button class="btn btn-red" type="submit">Spin the wheel</button><p class="err" style="margin:0" role="alert"></p><p class="fine">By spinning, you agree to get emails from Fix Hub. Unsubscribe any time. One spin per person.</p>'+(PREVIEW?'<p class="sample-note" style="margin:0">Preview: sample prizes. Emails aren\'t saved.</p>':'')+'</form></div></div>';
   document.body.append(dlg);
   const open=()=>{if(!dlg.open){dlg.showModal();store.set('fh-spin-seen','1')}};
   tab.addEventListener('click',open);
@@ -236,17 +240,20 @@ $$('form[data-send]').forEach(f=>f.addEventListener('submit',async e=>{
   if(store.get('fh-spin-won')&&!PREVIEW)tab.hidden=true;
   // Phones only get the side tab: Google can rank pages lower for pop-ups that cover the screen.
   if(matchMedia('(min-width:861px)').matches&&!store.get('fh-spin-seen'))setTimeout(()=>{if(!$('.menu>li.open')&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))open()},(PREVIEW?6:w.delaySeconds)*1000);
+  $('.wheel',dlg).addEventListener('click',()=>{const f=$('form',dlg);if(f&&!$('[type=submit]',f).disabled)f.requestSubmit()});
   $('form',dlg).addEventListener('submit',async e=>{
     e.preventDefault();const mail=$('#spinEmail',dlg).value.trim(),er=$('.err',dlg),b=$('[type=submit]',dlg);
-    if(!/^\S+@\S+\.\S+$/.test(mail)){er.textContent='Enter a valid email to spin.';return}
+    if(!/^\S+@\S+\.\S+$/.test(mail)){er.textContent=mail?'Enter a valid email to spin.':'Enter your email to spin.';$('#spinEmail',dlg).focus();return}
     er.textContent='';b.disabled=true;
     let r=Math.random()*P.reduce((t,p)=>t+p.chance,0),k=0;while((r-=P[k].chance)>0&&k<n-1)k++;
     const prize=P[k];
     try{await send('spin',{email:mail,prize:prize.label,code:prize.code})}catch(x){er.textContent='That didn\'t go through. Please try again.';b.disabled=false;return}
     const quick=matchMedia('(prefers-reduced-motion:reduce)').matches;
-    $('.disc',dlg).style.transform='rotate('+(360*6-(k+.5)*seg)+'deg)';
+    // Turn the drawing itself, frame by frame, so it spins the same in every browser.
+    const disc=$('.disc',dlg),end=360*6-(k+.5)*seg,t0=performance.now(),turn=a=>disc.setAttribute('transform','rotate('+a.toFixed(2)+' 100 100)');
+    if(quick)turn(end);else(function step(){const p=Math.min(1,(performance.now()-t0)/4200);turn(end*(1-Math.pow(1-p,4)));if(p<1)requestAnimationFrame(step)})();
     setTimeout(()=>{
-      store.set('fh-spin-won',prize.code);
+      turn(end);store.set('fh-spin-won',prize.code);
       const side=$('#spinSide');side.innerHTML='<h2 tabindex="-1" style="outline:none">You won '+esc(prize.label)+'</h2><p style="margin-top:8px;color:var(--ink-2)">Show this code in the shop, or enter it when you book.</p><div class="win-code">'+esc(prize.code)+'</div><br><a class="btn btn-red" href="'+document.body.dataset.schedule+'">Schedule a repair</a>'+(PREVIEW?'<br><span class="sample-note">Preview: sample prize</span>':'');
       $('h2',side).focus();
     },quick?100:4400);
